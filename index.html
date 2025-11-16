@@ -1,0 +1,633 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Student Hub — Online App</title>
+
+  <!-- Tailwind CDN (supports dark mode via class) -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    // Configure Tailwind to support dark mode via 'class'
+    tailwind.config = { darkMode: 'class' }
+  </script>
+
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
+
+  <style>
+    :root {
+      --primary: #6d28d9;
+      --accent: #f59e0b;
+      --bg: #f3f4f6;
+      --card: #ffffff;
+      --muted: #6b7280;
+    }
+    .main-bg { background: linear-gradient(90deg, #6d28d9, #4c1d95); }
+    .card { background: var(--card); border-radius: 12px; box-shadow: 0 8px 28px rgba(2,6,23,0.06); }
+    .streak-indicator { background: var(--accent); animation: pulse 1.6s infinite alternate; }
+    @keyframes pulse { 0%{ box-shadow: 0 0 6px rgba(245,158,11,0.6);} 100%{ box-shadow: 0 0 20px rgba(245,158,11,0.3);} }
+    body { font-family: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial; }
+    /* Simple scrollbar styling */
+    ::-webkit-scrollbar { height: 10px; width: 10px; }
+    ::-webkit-scrollbar-thumb { background: rgba(0,0,0,0.12); border-radius: 10px; }
+  </style>
+</head>
+<body class="min-h-screen bg-gray-100 dark:bg-gray-900 text-gray-800 dark:text-gray-100">
+
+  <!-- HEADER -->
+  <header class="main-bg text-white">
+    <div class="max-w-6xl mx-auto px-6 py-4 flex items-center justify-between gap-4">
+      <div>
+        <h1 class="text-2xl font-extrabold">Student Hub</h1>
+        <p class="text-sm text-indigo-100/80">All data stored locally. Works online & offline.</p>
+      </div>
+
+      <div class="flex items-center gap-3">
+        <button id="export-btn" class="px-3 py-2 bg-white text-indigo-700 rounded-md font-semibold hover:brightness-95">Export JSON</button>
+        <button id="import-btn" class="px-3 py-2 bg-white/10 border border-white/20 rounded-md hover:bg-white/20">Import JSON</button>
+        <button id="clear-all-btn" class="px-3 py-2 bg-red-600 rounded-md hover:bg-red-700">Clear All</button>
+
+        <div class="flex items-center border rounded-md overflow-hidden bg-white/10">
+          <button id="theme-toggle" title="Toggle dark mode" class="px-3 py-2">
+            🌙
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- TABS -->
+    <nav class="bg-indigo-900/90">
+      <div id="tabs" class="max-w-6xl mx-auto px-4 py-2 flex gap-2 overflow-x-auto"></div>
+    </nav>
+  </header>
+
+  <!-- MAIN -->
+  <main class="flex-1 max-w-6xl mx-auto px-4 py-8 w-full">
+    <div id="content"></div>
+  </main>
+
+  <!-- MODAL -->
+  <div id="modal" class="fixed inset-0 hidden items-center justify-center bg-black/50 z-50">
+    <div class="bg-white dark:bg-gray-800 rounded-xl p-6 w-full max-w-md card">
+      <h3 id="modal-title" class="text-lg font-bold mb-2"></h3>
+      <p id="modal-body" class="text-sm text-gray-600 dark:text-gray-300 mb-4"></p>
+      <div class="flex justify-end gap-2">
+        <button id="modal-cancel" class="px-3 py-2 rounded bg-gray-200 dark:bg-gray-700">Cancel</button>
+        <button id="modal-confirm" class="px-3 py-2 rounded bg-indigo-600 text-white">Confirm</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Hidden import input -->
+  <input id="import-file" type="file" accept="application/json" class="hidden">
+
+  <!-- APP SCRIPT -->
+  <script type="module">
+  /* =============================
+     Single-file Student Hub
+     - LocalStorage only
+     - Dark mode toggle
+     - Visible & functional buttons
+     ============================== */
+
+  // Storage key/version
+  const KEY = 'student_hub_v2';
+
+  // Default data structure
+  const DEFAULT = {
+    dailyTasks: [],
+    streak: { count: 0, lastDate: null },
+    schedule: [],
+    assignments: [],
+    grades: [],
+    study: { sessions: [], settings: { work:25, short:5, long:15, cycles:4 } },
+    extracurricular: []
+  };
+
+  // App state loaded from storage
+  let store = JSON.parse(localStorage.getItem(KEY) || 'null') || DEFAULT;
+  store = Object.assign({}, DEFAULT, store); // ensure shape
+
+  // Tabs config
+  const TABS = [
+    { id: 'DailyTasks', label: '🔥 Daily Tasks' },
+    { id: 'Schedule', label: '🗓 Schedule' },
+    { id: 'Assignments', label: '📝 Assignments' },
+    { id: 'Grades', label: '🏆 Grade Tracker' },
+    { id: 'StudyPlanner', label: '⏱ Study Planner' },
+    { id: 'Extracurricular', label: '⚽ Extra-curricular' }
+  ];
+
+  let activeTab = 'DailyTasks';
+
+  // Helpers
+  const $ = s => document.querySelector(s);
+  const $$ = s => Array.from(document.querySelectorAll(s));
+  const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2,8);
+  const save = () => { localStorage.setItem(KEY, JSON.stringify(store)); };
+  const escapeHtml = (s) => s ? s.replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m])) : '';
+
+  // Modal
+  function showModal(title, body) {
+    const modal = $('#modal');
+    $('#modal-title').textContent = title;
+    $('#modal-body').textContent = body;
+    modal.classList.remove('hidden'); modal.classList.add('flex');
+    return new Promise(resolve => {
+      const onConfirm = () => { cleanup(); resolve(true); };
+      const onCancel = () => { cleanup(); resolve(false); };
+      function cleanup() {
+        $('#modal-confirm').removeEventListener('click', onConfirm);
+        $('#modal-cancel').removeEventListener('click', onCancel);
+        modal.classList.add('hidden'); modal.classList.remove('flex');
+      }
+      $('#modal-confirm').addEventListener('click', onConfirm);
+      $('#modal-cancel').addEventListener('click', onCancel);
+    });
+  }
+
+  // Render the top tabs
+  function renderTabs() {
+    const container = $('#tabs');
+    container.innerHTML = '';
+    TABS.forEach(t => {
+      const btn = document.createElement('button');
+      btn.className = 'px-3 py-2 rounded-md text-sm font-semibold text-indigo-100 hover:bg-indigo-800/40';
+      if (t.id === activeTab) btn.classList.add('border-b-4','border-amber-400','bg-indigo-800/40');
+      btn.textContent = t.label;
+      btn.onclick = () => { activeTab = t.id; render(); };
+      container.appendChild(btn);
+    });
+  }
+
+  // Main render dispatcher
+  function render() {
+    renderTabs();
+    const c = $('#content');
+    c.innerHTML = '';
+    if (activeTab === 'DailyTasks') return renderDaily(c);
+    if (activeTab === 'Schedule') return renderSchedule(c);
+    if (activeTab === 'Assignments') return renderAssignments(c);
+    if (activeTab === 'Grades') return renderGrades(c);
+    if (activeTab === 'StudyPlanner') return renderStudy(c);
+    if (activeTab === 'Extracurricular') return renderExtra(c);
+  }
+
+  /* -------------------------
+     DAILY TASKS & STREAK
+     ------------------------- */
+  function renderDaily(container) {
+    const streakDisplay = calculateStreak();
+    container.innerHTML = `
+      <div class="grid md:grid-cols-3 gap-6">
+        <div class="card p-5 text-center">
+          <div class="text-sm text-gray-500 dark:text-gray-300">Completion Streak</div>
+          <div class="text-5xl font-extrabold text-indigo-700 dark:text-indigo-300 my-2">${streakDisplay}</div>
+          <div class="streak-indicator w-14 h-14 rounded-full mx-auto flex items-center justify-center text-xl">🔥</div>
+          <div class="text-xs text-gray-500 dark:text-gray-400 mt-2">Complete all tasks to keep streak</div>
+        </div>
+        <div class="md:col-span-2">
+          <div class="card p-4 mb-4 flex gap-2">
+            <input id="dt-new" placeholder="Add new task, press Enter or click Add" class="flex-1 p-2 border rounded bg-white dark:bg-gray-800" />
+            <button id="dt-add" class="px-3 py-2 bg-indigo-600 text-white rounded">Add</button>
+            <button id="dt-clear" class="px-3 py-2 bg-red-100 text-red-600 rounded">Clear</button>
+          </div>
+          <div id="dt-list" class="space-y-3"></div>
+        </div>
+      </div>
+    `;
+    $('#dt-add').onclick = () => { const v = $('#dt-new').value.trim(); if(!v) return; store.dailyTasks.push({ id: uid(), name: v, isComplete: false, createdAt: new Date().toISOString() }); $('#dt-new').value=''; save(); render(); };
+    $('#dt-clear').onclick = async () => { if (store.dailyTasks.length===0) return; const ok = await showModal('Clear tasks?', 'Remove all daily tasks?'); if (!ok) return; store.dailyTasks = []; save(); render(); };
+    $('#dt-new').addEventListener('keydown', e => { if (e.key === 'Enter') { $('#dt-add').click(); } });
+
+    const list = $('#dt-list');
+    if (store.dailyTasks.length === 0) {
+      list.innerHTML = '<div class="card p-4 text-center text-gray-500 dark:text-gray-400">No tasks yet.</div>';
+      return;
+    }
+    list.innerHTML = '';
+    store.dailyTasks.forEach(t => {
+      const row = document.createElement('div');
+      row.className = 'p-3 card flex items-center justify-between';
+      row.innerHTML = `
+        <div class="flex items-center gap-3">
+          <input type="checkbox" ${t.isComplete ? 'checked' : ''} data-id="${t.id}" class="h-5 w-5" />
+          <div>
+            <div class="${t.isComplete ? 'line-through opacity-60' : 'font-medium'}">${escapeHtml(t.name)}</div>
+            <div class="text-xs text-gray-400 dark:text-gray-500">Added ${new Date(t.createdAt).toLocaleString()}</div>
+          </div>
+        </div>
+        <div class="flex gap-2">
+          <button data-del="${t.id}" class="px-2 py-1 bg-red-100 text-red-600 rounded">Delete</button>
+        </div>
+      `;
+      list.appendChild(row);
+    });
+
+    // attach handlers
+    $$('input[type=checkbox][data-id]').forEach(cb => {
+      cb.onchange = () => {
+        const id = cb.dataset.id;
+        const it = store.dailyTasks.find(x=>x.id===id);
+        if (!it) return;
+        it.isComplete = cb.checked;
+        if (store.dailyTasks.every(x => x.isComplete)) {
+          // update streak
+          applyStreak();
+        }
+        save(); render();
+      };
+    });
+    $$('button[data-del]').forEach(b => {
+      b.onclick = async () => {
+        const id = b.dataset.del;
+        const ok = await showModal('Delete task?', 'Remove this task?');
+        if (!ok) return;
+        store.dailyTasks = store.dailyTasks.filter(x => x.id !== id);
+        save(); render();
+      };
+    });
+  }
+
+  function calculateStreak() {
+    const last = store.streak.lastDate ? new Date(store.streak.lastDate) : null;
+    if (!last) return 0;
+    const today = new Date(); today.setHours(0,0,0,0);
+    const l = new Date(last); l.setHours(0,0,0,0);
+    const yesterday = new Date(today); yesterday.setDate(yesterday.getDate() - 1);
+    if (l.getTime() === today.getTime() || l.getTime() === yesterday.getTime()) return store.streak.count;
+    return 0;
+  }
+
+  function applyStreak() {
+    const todayStr = new Date().toDateString();
+    const lastStr = store.streak.lastDate ? new Date(store.streak.lastDate).toDateString() : null;
+    if (lastStr === todayStr) return;
+    const yesterday = new Date(); yesterday.setDate(yesterday.getDate()-1);
+    const wasYesterday = lastStr === yesterday.toDateString();
+    store.streak.count = wasYesterday ? (store.streak.count + 1) : 1;
+    store.streak.lastDate = new Date().toISOString();
+    save();
+  }
+
+  /* -------------------------
+     SCHEDULE
+     ------------------------- */
+  function renderSchedule(container) {
+    container.innerHTML = `
+      <div class="grid md:grid-cols-3 gap-6">
+        <div class="card p-4">
+          <h3 class="font-bold mb-2">Add Class</h3>
+          <input id="sch-sub" placeholder="Subject" class="w-full p-2 border rounded mb-2 bg-white dark:bg-gray-800" />
+          <select id="sch-day" class="w-full p-2 border rounded mb-2 bg-white dark:bg-gray-800">
+            <option value="">Select day</option>
+            <option>Monday</option><option>Tuesday</option><option>Wednesday</option><option>Thursday</option><option>Friday</option><option>Saturday</option><option>Sunday</option>
+          </select>
+          <input id="sch-time" type="time" class="w-full p-2 border rounded mb-2 bg-white dark:bg-gray-800" />
+          <input id="sch-room" placeholder="Room (optional)" class="w-full p-2 border rounded mb-2 bg-white dark:bg-gray-800" />
+          <div class="flex gap-2">
+            <button id="sch-add" class="px-3 py-2 bg-indigo-600 text-white rounded">Add</button>
+            <button id="sch-clear" class="px-3 py-2 bg-red-100 text-red-600 rounded">Clear</button>
+          </div>
+        </div>
+
+        <div class="md:col-span-2 card p-4">
+          <h3 class="font-bold mb-3">Weekly Schedule</h3>
+          <div class="overflow-auto">
+            <table class="w-full text-left">
+              <thead><tr class="text-xs text-gray-500 dark:text-gray-400"><th class="p-2">Day</th><th class="p-2">Time</th><th class="p-2">Subject</th><th class="p-2">Room</th><th class="p-2">Action</th></tr></thead>
+              <tbody id="sch-list"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    `;
+    $('#sch-add').onclick = () => {
+      const subject = $('#sch-sub').value.trim(); const day = $('#sch-day').value; const time = $('#sch-time').value; const room = $('#sch-room').value.trim();
+      if (!subject || !day || !time) { alert('Please fill subject, day & time'); return; }
+      store.schedule.push({ id: uid(), subject, day, time, room });
+      $('#sch-sub').value=''; $('#sch-day').value=''; $('#sch-time').value=''; $('#sch-room').value='';
+      save(); render();
+    };
+    $('#sch-clear').onclick = async () => { if (store.schedule.length===0) return; const ok = await showModal('Clear schedule?', 'Remove all schedule items?'); if (!ok) return; store.schedule = []; save(); render(); };
+
+    const tbody = $('#sch-list');
+    tbody.innerHTML = '';
+    if (store.schedule.length === 0) {
+      tbody.innerHTML = `<tr><td colspan="5" class="p-4 text-center text-gray-500 dark:text-gray-400">No scheduled classes yet.</td></tr>`;
+    } else {
+      const order = ['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'];
+      const sorted = store.schedule.slice().sort((a,b) => {
+        if (a.day !== b.day) return order.indexOf(a.day) - order.indexOf(b.day);
+        return a.time.localeCompare(b.time);
+      });
+      sorted.forEach(r => {
+        const tr = document.createElement('tr');
+        tr.innerHTML = `<td class="p-2">${r.day}</td><td class="p-2">${r.time}</td><td class="p-2 font-semibold">${escapeHtml(r.subject)}</td><td class="p-2">${escapeHtml(r.room||'')}</td><td class="p-2"><button data-del="${r.id}" class="px-2 py-1 bg-red-100 text-red-600 rounded">Delete</button></td>`;
+        tbody.appendChild(tr);
+      });
+      tbody.querySelectorAll('button[data-del]').forEach(b => {
+        b.onclick = async () => { const id = b.dataset.del; const ok = await showModal('Delete schedule?', 'Remove this item?'); if (!ok) return; store.schedule = store.schedule.filter(x=>x.id!==id); save(); render(); };
+      });
+    }
+  }
+
+  /* -------------------------
+     ASSIGNMENTS
+     ------------------------- */
+  function renderAssignments(container) {
+    container.innerHTML = `
+      <div class="grid md:grid-cols-3 gap-6">
+        <div class="card p-4">
+          <h3 class="font-bold mb-2">Add Assignment</h3>
+          <input id="as-title" placeholder="Title" class="w-full p-2 border rounded mb-2 bg-white dark:bg-gray-800" />
+          <input id="as-due" type="date" class="w-full p-2 border rounded mb-2 bg-white dark:bg-gray-800" />
+          <select id="as-type" class="w-full p-2 border rounded mb-2 bg-white dark:bg-gray-800"><option>Assignment</option><option>Project</option><option>Quiz</option><option>Exam</option></select>
+          <textarea id="as-notes" placeholder="Notes (optional)" class="w-full p-2 border rounded mb-2 bg-white dark:bg-gray-800"></textarea>
+          <div class="flex gap-2">
+            <button id="as-add" class="px-3 py-2 bg-indigo-600 text-white rounded">Add</button>
+            <button id="as-clear" class="px-3 py-2 bg-red-100 text-red-600 rounded">Clear</button>
+          </div>
+        </div>
+
+        <div class="md:col-span-2 card p-4">
+          <h3 class="font-bold mb-3">Upcoming Assignments</h3>
+          <ul id="as-list" class="space-y-2"></ul>
+        </div>
+      </div>
+    `;
+    $('#as-add').onclick = () => {
+      const title = $('#as-title').value.trim(); const due = $('#as-due').value; const type = $('#as-type').value; const notes = $('#as-notes').value.trim();
+      if (!title || !due) { alert('Please fill title & due date'); return; }
+      store.assignments.push({ id: uid(), title, due, type, notes, done:false });
+      $('#as-title').value=''; $('#as-due').value=''; $('#as-notes').value=''; save(); render();
+    };
+    $('#as-clear').onclick = async () => { if (store.assignments.length===0) return; const ok = await showModal('Clear assignments?', 'Remove all assignments?'); if (!ok) return; store.assignments = []; save(); render(); };
+
+    const list = $('#as-list'); list.innerHTML = '';
+    if (store.assignments.length === 0) {
+      list.innerHTML = '<li class="p-3 text-gray-500 dark:text-gray-400">No assignments yet.</li>';
+    } else {
+      const sorted = store.assignments.slice().sort((a,b)=> new Date(a.due) - new Date(b.due));
+      sorted.forEach(a => {
+        const daysLeft = Math.ceil((new Date(a.due)-new Date())/(1000*60*60*24));
+        const badge = daysLeft < 0 ? 'Past Due' : (daysLeft===0 ? 'Today' : `${daysLeft}d`);
+        const li = document.createElement('li');
+        li.className = 'p-3 card flex items-start justify-between';
+        li.innerHTML = `<div><div class="${a.done ? 'line-through opacity-60' : 'font-medium'}">${escapeHtml(a.title)} <span class="text-xs text-gray-400 dark:text-gray-500">· ${escapeHtml(a.type)}</span></div><div class="text-xs text-gray-500 dark:text-gray-400">Due: ${a.due}${a.notes ? ' · '+escapeHtml(a.notes):''}</div></div><div class="text-right"><div class="text-sm ${daysLeft<0?'text-red-600':'text-gray-600 dark:text-gray-300'}">${badge}</div><div class="mt-2"><input type="checkbox" ${a.done?'checked':''} data-id="${a.id}" /></div><div class="mt-2"><button data-del="${a.id}" class="px-2 py-1 bg-red-100 text-red-600 rounded">Delete</button></div></div>`;
+        list.appendChild(li);
+      });
+      list.querySelectorAll('input[type=checkbox][data-id]').forEach(cb => { cb.onchange = () => { const id = cb.dataset.id; const it = store.assignments.find(x=>x.id===id); if (!it) return; it.done = cb.checked; save(); render(); }; });
+      list.querySelectorAll('button[data-del]').forEach(b => { b.onclick = async () => { const id = b.dataset.del; const ok = await showModal('Delete assignment?', 'Remove this assignment?'); if (!ok) return; store.assignments = store.assignments.filter(x=>x.id!==id); save(); render(); }; });
+    }
+  }
+
+  /* -------------------------
+     GRADE TRACKER (GPA)
+     ------------------------- */
+  function renderGrades(container) {
+    container.innerHTML = `
+      <div class="grid md:grid-cols-3 gap-6">
+        <div class="card p-4">
+          <h3 class="font-bold mb-2">Add Course</h3>
+          <input id="g-sub" placeholder="Subject" class="w-full p-2 border rounded mb-2 bg-white dark:bg-gray-800" />
+          <input id="g-credit" type="number" min="0" step="0.5" placeholder="Credits" class="w-full p-2 border rounded mb-2 bg-white dark:bg-gray-800" />
+          <select id="g-grade" class="w-full p-2 border rounded mb-2 bg-white dark:bg-gray-800">
+            <option value="A">A (4.0)</option><option value="A-">A- (3.7)</option><option value="B+">B+ (3.3)</option><option value="B">B (3.0)</option><option value="C">C (2.0)</option><option value="D">D (1.0)</option><option value="F">F (0.0)</option><option value="numeric">Numeric</option>
+          </select>
+          <input id="g-grade-n" placeholder="Numeric (e.g., 3.67)" class="w-full p-2 border rounded mb-2 bg-white dark:bg-gray-800 hidden" />
+          <div class="flex gap-2">
+            <button id="g-add" class="px-3 py-2 bg-indigo-600 text-white rounded">Add</button>
+            <button id="g-clear" class="px-3 py-2 bg-red-100 text-red-600 rounded">Clear</button>
+          </div>
+        </div>
+
+        <div class="md:col-span-2 card p-4">
+          <h3 class="font-bold mb-2">Courses & GPA</h3>
+          <div class="flex justify-between items-center mb-3"><div class="text-sm text-gray-500 dark:text-gray-400">Weighted GPA</div><div class="text-lg font-extrabold" id="g-gpa">0.00</div></div>
+          <ul id="g-list" class="space-y-2"></ul>
+        </div>
+      </div>
+    `;
+
+    $('#g-grade').onchange = () => { $('#g-grade-n').classList.toggle('hidden', $('#g-grade').value !== 'numeric'); };
+    $('#g-add').onclick = () => {
+      const sub = $('#g-sub').value.trim(); const cred = parseFloat($('#g-credit').value) || 0; let grade = $('#g-grade').value;
+      if (!sub || cred <= 0) { alert('Please provide subject and credits'); return; }
+      if (grade === 'numeric') { const n = parseFloat($('#g-grade-n').value); if (isNaN(n)) { alert('Enter numeric grade'); return; } grade = n; }
+      store.grades.push({ id: uid(), subject: sub, credit: cred, grade });
+      $('#g-sub').value=''; $('#g-credit').value=''; $('#g-grade-n').value=''; save(); render();
+    };
+    $('#g-clear').onclick = async () => { if (store.grades.length===0) return; const ok = await showModal('Clear courses?', 'Remove all course entries?'); if (!ok) return; store.grades = []; save(); render(); };
+
+    const list = $('#g-list');
+    list.innerHTML = '';
+    if (store.grades.length === 0) { list.innerHTML = '<li class="p-3 text-gray-500 dark:text-gray-400">No courses yet.</li>'; $('#g-gpa').textContent='0.00'; return; }
+
+    let totalPoints = 0, totalCredits = 0;
+    store.grades.forEach(g => {
+      const pts = gradeToPoints(g.grade); totalPoints += pts * g.credit; totalCredits += g.credit;
+      const li = document.createElement('li');
+      li.className = 'p-3 card flex items-center justify-between';
+      li.innerHTML = `<div><div class="font-medium">${escapeHtml(g.subject)}</div><div class="text-xs text-gray-500 dark:text-gray-400">${g.credit} credits · ${typeof g.grade==='number'?g.grade.toFixed(2):g.grade}</div></div><div><div class="text-sm font-semibold">${pts.toFixed(2)} pts</div><div class="mt-2"><button data-del="${g.id}" class="px-2 py-1 bg-red-100 text-red-600 rounded">Delete</button></div></div>`;
+      list.appendChild(li);
+    });
+    list.querySelectorAll('button[data-del]').forEach(b => { b.onclick = async () => { const id = b.dataset.del; const ok = await showModal('Delete course?', 'Remove this course?'); if (!ok) return; store.grades = store.grades.filter(x=>x.id!==id); save(); render(); }; });
+    const gpa = totalCredits>0 ? (totalPoints/totalCredits) : 0; $('#g-gpa').textContent = gpa.toFixed(2);
+  }
+
+  function gradeToPoints(g) {
+    if (typeof g === 'number') return g;
+    const map = { 'A':4.0,'A-':3.7,'B+':3.3,'B':3.0,'C':2.0,'D':1.0,'F':0.0 };
+    return map[g] ?? 0;
+  }
+
+  /* -------------------------
+     STUDY PLANNER (Pomodoro)
+     ------------------------- */
+  let studyTimer = null, studyRemaining = 0, studyRunning = false, studyCycle = 0;
+  function renderStudy(container) {
+    const s = store.study.settings;
+    container.innerHTML = `
+      <div class="grid md:grid-cols-3 gap-6">
+        <div class="card p-4">
+          <h3 class="font-bold mb-2">Pomodoro Settings</h3>
+          <label class="text-xs text-gray-500 dark:text-gray-400">Work (minutes)</label>
+          <input id="st-work" type="number" min="1" value="${s.work}" class="w-full p-2 border rounded mb-2 bg-white dark:bg-gray-800" />
+          <label class="text-xs text-gray-500 dark:text-gray-400">Short break (minutes)</label>
+          <input id="st-short" type="number" min="1" value="${s.short}" class="w-full p-2 border rounded mb-2 bg-white dark:bg-gray-800" />
+          <label class="text-xs text-gray-500 dark:text-gray-400">Long break (minutes)</label>
+          <input id="st-long" type="number" min="1" value="${s.long}" class="w-full p-2 border rounded mb-2 bg-white dark:bg-gray-800" />
+          <label class="text-xs text-gray-500 dark:text-gray-400">Cycles before long break</label>
+          <input id="st-cycles" type="number" min="1" value="${s.cycles}" class="w-full p-2 border rounded mb-2 bg-white dark:bg-gray-800" />
+          <div class="flex gap-2">
+            <button id="st-save" class="px-3 py-2 bg-indigo-600 text-white rounded">Save</button>
+            <button id="st-add" class="px-3 py-2 bg-green-100 text-green-700 rounded">Add Session</button>
+          </div>
+        </div>
+
+        <div class="md:col-span-2 card p-4">
+          <h3 class="font-bold mb-2">Timer</h3>
+          <div class="flex items-center gap-4">
+            <div class="text-4xl font-extrabold" id="st-display">--:--</div>
+            <div class="flex gap-2">
+              <button id="st-start" class="px-3 py-2 bg-indigo-600 text-white rounded">Start</button>
+              <button id="st-pause" class="px-3 py-2 bg-yellow-100 text-yellow-700 rounded">Pause</button>
+              <button id="st-reset" class="px-3 py-2 bg-red-100 text-red-600 rounded">Reset</button>
+            </div>
+          </div>
+
+          <h4 class="font-semibold mt-4 mb-2">Sessions</h4>
+          <ul id="st-list" class="space-y-2"></ul>
+        </div>
+      </div>
+    `;
+    $('#st-save').onclick = () => { store.study.settings = { work: Math.max(1, parseInt($('#st-work').value)||25), short:Math.max(1,parseInt($('#st-short').value)||5), long:Math.max(1,parseInt($('#st-long').value)||15), cycles:Math.max(1,parseInt($('#st-cycles').value)||4) }; save(); render(); };
+    $('#st-add').onclick = async () => {
+      const label = prompt('Label for session (e.g., Math Rev):') || 'Study';
+      const mins = parseInt(prompt('Minutes for session:','25')) || 25;
+      store.study.sessions.push({ id: uid(), label, minutes: mins, status: 'pending', createdAt: new Date().toISOString() });
+      save(); render();
+    };
+    $('#st-start').onclick = () => { if (studyRunning) return; if (studyRemaining===0) studyRemaining = store.study.settings.work * 60; studyRunning = true; studyTick(); };
+    $('#st-pause').onclick = () => { studyRunning = false; if (studyTimer) { clearTimeout(studyTimer); studyTimer=null; } };
+    $('#st-reset').onclick = () => { studyRunning=false; if (studyTimer){clearTimeout(studyTimer);studyTimer=null;} studyRemaining=0; updateStudyDisplay(); };
+
+    renderStudyList(); updateStudyDisplay();
+  }
+
+  function renderStudyList() {
+    const ul = $('#st-list'); ul.innerHTML='';
+    if (!store.study.sessions.length) { ul.innerHTML = '<li class="p-3 text-gray-500 dark:text-gray-400">No manual sessions.</li>'; return; }
+    store.study.sessions.forEach(s => {
+      const li = document.createElement('li'); li.className='p-3 card flex items-center justify-between';
+      li.innerHTML = `<div><div class="font-medium">${escapeHtml(s.label)}</div><div class="text-xs text-gray-500 dark:text-gray-400">${s.minutes} minutes · ${s.status}</div></div><div class="flex gap-2"><button data-run="${s.id}" class="px-2 py-1 bg-indigo-100 text-indigo-700 rounded">Start</button><button data-del="${s.id}" class="px-2 py-1 bg-red-100 text-red-600 rounded">Delete</button></div>`;
+      ul.appendChild(li);
+    });
+    ul.querySelectorAll('button[data-run]').forEach(b => { b.onclick = () => { const id = b.dataset.run; const s = store.study.sessions.find(x=>x.id===id); if(!s) return; studyRemaining = s.minutes * 60; studyRunning = true; studyTick(); }; });
+    ul.querySelectorAll('button[data-del]').forEach(b => { b.onclick = async () => { const id = b.dataset.del; const ok = await showModal('Delete session?', 'Remove this session?'); if (!ok) return; store.study.sessions = store.study.sessions.filter(x=>x.id!==id); save(); render(); }; });
+  }
+
+  function updateStudyDisplay() {
+    const disp = $('#st-display');
+    if (!studyRunning && studyRemaining === 0) { disp.textContent='--:--'; return; }
+    const mm = String(Math.floor(studyRemaining/60)).padStart(2,'0'); const ss = String(studyRemaining%60).padStart(2,'0');
+    disp.textContent = `${mm}:${ss}`;
+  }
+
+  function studyTick() {
+    if (!studyRunning) return;
+    if (studyRemaining <= 0) {
+      // session ended -- save auto session record
+      store.study.sessions.unshift({ id: uid(), label: 'Auto session', minutes: store.study.settings.work, status: 'completed', createdAt: new Date().toISOString() });
+      save();
+      studyCycle++;
+      if (studyCycle % store.study.settings.cycles === 0) { studyRemaining = store.study.settings.long * 60; } else { studyRemaining = store.study.settings.short * 60; }
+    } else {
+      studyRemaining--;
+    }
+    updateStudyDisplay();
+    studyTimer = setTimeout(studyTick, 1000);
+  }
+
+  /* -------------------------
+     EXTRA-CURRICULAR
+     ------------------------- */
+  function renderExtra(container) {
+    container.innerHTML = `
+      <div class="grid md:grid-cols-3 gap-6">
+        <div class="card p-4">
+          <h3 class="font-bold mb-2">Add Activity</h3>
+          <input id="ex-title" placeholder="Title" class="w-full p-2 border rounded mb-2 bg-white dark:bg-gray-800" />
+          <input id="ex-date" type="date" class="w-full p-2 border rounded mb-2 bg-white dark:bg-gray-800" />
+          <input id="ex-cat" placeholder="Category" class="w-full p-2 border rounded mb-2 bg-white dark:bg-gray-800" />
+          <textarea id="ex-notes" placeholder="Notes" class="w-full p-2 border rounded mb-2 bg-white dark:bg-gray-800"></textarea>
+          <div class="flex gap-2"><button id="ex-add" class="px-3 py-2 bg-indigo-600 text-white rounded">Add</button><button id="ex-clear" class="px-3 py-2 bg-red-100 text-red-600 rounded">Clear</button></div>
+        </div>
+
+        <div class="md:col-span-2 card p-4">
+          <h3 class="font-bold mb-3">Upcoming Activities</h3>
+          <ul id="ex-list" class="space-y-2"></ul>
+        </div>
+      </div>
+    `;
+    $('#ex-add').onclick = () => {
+      const title = $('#ex-title').value.trim(); const date = $('#ex-date').value; const cat = $('#ex-cat').value.trim(); const notes = $('#ex-notes').value.trim();
+      if (!title || !date) { alert('Please provide title & date'); return; }
+      store.extracurricular.push({ id: uid(), title, date, category: cat, notes });
+      $('#ex-title').value=''; $('#ex-date').value=''; $('#ex-cat').value=''; $('#ex-notes').value=''; save(); render();
+    };
+    $('#ex-clear').onclick = async () => { if (store.extracurricular.length===0) return; const ok = await showModal('Clear activities?', 'Remove all events?'); if (!ok) return; store.extracurricular = []; save(); render(); };
+
+    const ul = $('#ex-list'); ul.innerHTML = '';
+    if (store.extracurricular.length===0) { ul.innerHTML = '<li class="p-3 text-gray-500 dark:text-gray-400">No activities yet.</li>'; return; }
+    const sorted = store.extracurricular.slice().sort((a,b)=>new Date(a.date)-new Date(b.date));
+    sorted.forEach(e => {
+      const li = document.createElement('li'); li.className='p-3 card flex items-center justify-between';
+      li.innerHTML = `<div><div class="font-medium">${escapeHtml(e.title)} <span class="text-xs text-gray-400 dark:text-gray-500">· ${escapeHtml(e.category)}</span></div><div class="text-xs text-gray-500 dark:text-gray-400">${e.date} ${e.notes? '· '+escapeHtml(e.notes):''}</div></div><div><button data-del="${e.id}" class="px-2 py-1 bg-red-100 text-red-600 rounded">Delete</button></div>`;
+      ul.appendChild(li);
+    });
+    ul.querySelectorAll('button[data-del]').forEach(b => { b.onclick = async () => { const id = b.dataset.del; const ok = await showModal('Delete event?', 'Remove this event?'); if (!ok) return; store.extracurricular = store.extracurricular.filter(x=>x.id!==id); save(); render(); }; });
+  }
+
+  /* -------------------------
+     EXPORT / IMPORT / CLEAR
+     ------------------------- */
+  $('#export-btn').onclick = () => {
+    const blob = new Blob([JSON.stringify(store, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob); const a = document.createElement('a'); a.href = url; a.download = `student-hub-export-${new Date().toISOString().slice(0,10)}.json`; document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url);
+  };
+  $('#import-btn').onclick = () => $('#import-file').click();
+  $('#import-file').onchange = (e) => {
+    const f = e.target.files[0]; if (!f) return;
+    const reader = new FileReader(); reader.onload = () => {
+      try {
+        const parsed = JSON.parse(reader.result);
+        if (typeof parsed !== 'object') throw new Error('Invalid file');
+        store = Object.assign({}, DEFAULT, parsed);
+        save(); render(); alert('Import successful');
+      } catch (err) { alert('Import failed: ' + err.message); }
+    };
+    reader.readAsText(f); e.target.value='';
+  };
+  $('#clear-all-btn').onclick = async () => { const ok = await showModal('Clear all data?', 'This will remove ALL saved data. Proceed?'); if (!ok) return; localStorage.removeItem(KEY); store = Object.assign({}, DEFAULT); render(); };
+
+  /* -------------------------
+     THEME (Dark Mode) - persistent
+     ------------------------- */
+  const THEME_KEY = 'sh_theme';
+  function initTheme() {
+    const saved = localStorage.getItem(THEME_KEY);
+    if (saved === null) {
+      // default to dark (you asked for dark) but allow OS preference fallback
+      const prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+      setTheme(prefersDark ? 'dark' : 'dark'); // default dark
+    } else setTheme(saved);
+    $('#theme-toggle').onclick = () => { const cur = document.documentElement.classList.contains('dark') ? 'dark' : 'light'; setTheme(cur === 'dark' ? 'light' : 'dark'); };
+  }
+  function setTheme(t) {
+    if (t === 'dark') document.documentElement.classList.add('dark'); else document.documentElement.classList.remove('dark');
+    localStorage.setItem(THEME_KEY, t);
+  }
+  initTheme();
+
+  /* -------------------------
+     Keyboard / Shortcuts
+     ------------------------- */
+  window.addEventListener('keydown', (e) => {
+    // '/' focuses quick add in DailyTasks
+    if (e.key === '/') {
+      if (activeTab === 'DailyTasks') { e.preventDefault(); const inp = $('#dt-new'); if (inp) inp.focus(); }
+    }
+  });
+
+  /* -------------------------
+     Startup
+     ------------------------- */
+  function boot() { render(); }
+  boot();
+
+  </script>
+</body>
+</html>
+
